@@ -1109,64 +1109,84 @@ function fillAnalyzer(text){
   if(inp){ inp.value = text; doAnalyze(); }
 }
 
+function showResult(html){
+  // 只更新结果区域，不清空输入框
+  let resultCard = document.getElementById('analyzerResult');
+  if(resultCard){ resultCard.innerHTML = html; }
+}
+function showError(msg){
+  showResult('<div style="color:var(--danger);padding:10px;">❌ '+msg+'</div>');
+}
+
 function doAnalyze(){
   let inp = document.getElementById('analyzerInput');
   if(!inp) return;
   let text = inp.value.trim();
-  if(!text){ return; }
+  if(!text){ showError('请先输入手牌。'); return; }
 
   let parsed;
   try { parsed = parseHandInput(text); }
-  catch(e){ renderAnalyzer('<div style="color:var(--danger);padding:10px;">❌ '+e.message+'</div>'); return; }
+  catch(e){ showError(e.message); return; }
 
   let {counts, ordered, total} = parsed;
   let handHTML = ordered.map(idx => tileSmHTML(idx)).join(' ');
   let sh = shanten(counts);
   let shLabel = sh<0?'已和牌 (-1)':sh===0?'听牌 (0向听)':sh+'向听';
-
   let dec = decomposeHand(counts);
 
-  let html = `<div style="margin-bottom:12px;">
+  // ── 头部：确认牌面 + 向听数 ──
+  let html = `<div style="margin-bottom:14px;">
     <span style="font-size:0.82rem;color:var(--text2);">📋 已确认 ${total} 张：</span>
     <div style="display:flex;gap:3px;align-items:center;flex-wrap:wrap;margin:6px 0;">${handHTML}</div>
     <span style="font-size:0.88rem;font-weight:700;">📊 当前向听数：<span style="color:var(--gold);">${shLabel}</span></span>
   </div>`;
 
-  // 手牌结构分解
-  html += `<div class="analysis-box">
-    <div class="st">🔍 手牌结构分解</div>
-    ${renderDecompHTML(dec, null)}
-  </div>`;
-
   if(total === 14){
-    // 弃牌建议
-    let doraSet = new Set(); // 不设宝牌
+    // ── 14张：弃牌建议放在最前面 ──
+    let doraSet = new Set();
     let opts = analyzeDiscards(counts, doraSet);
-    html += `<div class="analysis-box" style="margin-top:10px;">
-      <div class="st">🎯 弃牌建议（按效率排序）</div>`;
     let bestSh = opts[0].shanten;
-    for(let i=0;i<Math.min(opts.length,8);i++){
-      let o=opts[i], name=TILE_NAME[o.tile];
-      let badge='';
-      if(i===0) badge='<span style="background:var(--success);color:#111;padding:1px 8px;border-radius:99px;font-size:0.65rem;font-weight:700;">最佳</span> ';
-      else if(o.shanten===bestSh) badge='<span style="background:var(--warn);color:#111;padding:1px 8px;border-radius:99px;font-size:0.65rem;">次优</span> ';
-      let shLabel2 = o.shanten<0?'已和牌':o.shanten+'向听';
-      html += `<div style="margin:6px 0;padding:6px 10px;background:rgba(255,255,255,0.03);border-radius:6px;${i===0?'border-left:3px solid var(--success);':''}">
-        ${badge}<b>打 ${tileSmHTML(o.tile)} ${name}</b> → ${shLabel2}　进张 <b>${o.ukeire}枚</b>　宝牌保留 ${o.doraKept}张
-        <div class="ukeire-line" style="margin-top:3px;">${formatUkeireSm(o.ukeireTiles)}</div>
+
+    html += `<div class="analysis-box" style="border-left:3px solid var(--success);">
+      <div class="st">🎯 弃牌建议</div>`;
+
+    // 最佳弃牌（突出显示）
+    let best=opts[0];
+    html += `<div style="margin:8px 0;padding:10px 12px;background:rgba(78,204,163,0.1);border-radius:8px;border:1px solid rgba(78,204,163,0.3);">
+      <div style="font-size:0.9rem;font-weight:800;color:var(--success);margin-bottom:4px;">🥇 最佳弃牌：打 ${TILE_NAME[best.tile]}</div>
+      <div style="display:flex;align-items:center;gap:8px;margin:4px 0;">${tileSmHTML(best.tile)} <b>${TILE_NAME[best.tile]}</b></div>
+      <div>打出后 → <b>${best.shanten<0?'已和牌':best.shanten+'向听'}</b>　进张 <b>${best.ukeire}枚</b>　宝牌保留 ${best.doraKept}张</div>
+      <div class="ukeire-line" style="margin-top:4px;">${formatUkeireSm(best.ukeireTiles)}</div>
+    </div>`;
+
+    // 次优弃牌
+    if(opts.length>1){
+      let second=opts[1];
+      let secondLabel = second.shanten===bestSh?'次优':'备选';
+      html += `<div style="margin:6px 0;padding:8px 12px;background:rgba(255,159,67,0.08);border-radius:6px;border:1px solid rgba(255,159,67,0.2);">
+        <div style="font-size:0.82rem;font-weight:700;color:var(--warn);margin-bottom:3px;">🥈 ${secondLabel}弃牌：打 ${TILE_NAME[second.tile]}</div>
+        <div style="display:flex;align-items:center;gap:6px;">${tileSmHTML(second.tile)} <b>${TILE_NAME[second.tile]}</b></div>
+        <div>打出后 → <b>${second.shanten<0?'已和牌':second.shanten+'向听'}</b>　进张 <b>${second.ukeire}枚</b>　宝牌保留 ${second.doraKept}张</div>
+        <div class="ukeire-line" style="margin-top:3px;">${formatUkeireSm(second.ukeireTiles)}</div>
       </div>`;
     }
     html += `</div>`;
-  } else {
-    // 进张分析
-    let uk = calcUkeire(counts);
+
+    // ── 手牌结构分解放在下面 ──
     html += `<div class="analysis-box" style="margin-top:10px;">
+      <div class="st">🔍 手牌结构分解</div>
+      ${renderDecompHTML(dec, null)}
+    </div>`;
+  } else {
+    // ── 13张：进张分析在前 ──
+    let uk = calcUkeire(counts);
+    html += `<div class="analysis-box" style="border-left:3px solid var(--success);">
       <div class="st">🎯 进张分析</div>
       <div style="margin-bottom:4px;">有效进张：<b style="color:var(--gold);">${uk.total}枚</b>（${uk.tiles.length}种）</div>
       <div class="ukeire-line">${formatUkeireSm(uk.tiles)}</div>
     </div>`;
 
-    // 13张时也给出"最该扔什么"的建议（用于做牌方向）
+    // 做牌方向
     let doraSet = new Set();
     let opts = analyzeDiscards(counts, doraSet);
     let best=opts[0];
@@ -1174,9 +1194,15 @@ function doAnalyze(){
       <div class="st">💡 做牌方向</div>
       <div>最该优先处理：<b>${tileSmHTML(best.tile)} ${TILE_NAME[best.tile]}</b> —— 扔它对手牌效率影响最小（保持 ${best.shanten<0?'已和牌':best.shanten+'向听'}，进张 ${best.ukeire} 枚）</div>
     </div>`;
+
+    // ── 手牌结构分解放在下面 ──
+    html += `<div class="analysis-box" style="margin-top:10px;">
+      <div class="st">🔍 手牌结构分解</div>
+      ${renderDecompHTML(dec, null)}
+    </div>`;
   }
 
-  renderAnalyzer(html);
+  showResult(html);
 }
 
 // ===================================================================
