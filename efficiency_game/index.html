@@ -56,6 +56,40 @@ body {
 .stats .val { color: var(--gold); font-weight: 700; font-size: 1.1em; }
 .stats .timer { color: #88ccff; font-weight: 600; font-size: 0.9em; font-variant-numeric: tabular-nums; font-family: "SF Mono","Menlo","Consolas",monospace; }
 
+/* Tab bar */
+.tab-bar { display: flex; gap: 0; border-radius: 12px; overflow: hidden; }
+.tab-btn {
+  flex: 1; padding: 12px 20px; border: none;
+  font-size: 0.95rem; font-weight: 700; cursor: pointer;
+  font-family: var(--font-cn); transition: 0.15s;
+  background: rgba(255,255,255,0.06); color: var(--text2);
+}
+.tab-btn.active { background: var(--accent); color: #fff; }
+.tab-btn:hover:not(.active) { background: rgba(255,255,255,0.12); color: #fff; }
+
+/* Analyzer input */
+.analyzer-input-row { display: flex; gap: 10px; }
+.analyzer-input-row input {
+  flex: 1; background: #0d1117; border: 2px solid rgba(255,255,255,0.12);
+  color: var(--text); padding: 12px 16px; border-radius: 10px;
+  font-size: 1.05rem; font-family: "SF Mono","Menlo","Consolas",monospace;
+  transition: border-color 0.15s;
+}
+.analyzer-input-row input:focus { outline: none; border-color: var(--accent); }
+.analyzer-hint { font-size: 0.78rem; color: var(--text2); line-height: 1.8; margin-top: 8px; }
+.analyzer-hint code {
+  background: #0d1117; padding: 2px 6px; border-radius: 4px;
+  font-size: 0.82rem; color: var(--success);
+}
+.chip-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+.chip-label { font-size: 0.72rem; color: var(--text2); }
+.chip-btn {
+  font-size: 0.72rem; padding: 3px 10px; border-radius: 99px;
+  background: var(--accent2, #0f3460); border: none; color: var(--text);
+  cursor: pointer; transition: 0.15s; font-family: "SF Mono","Menlo",monospace;
+}
+.chip-btn:hover { background: #1a4a80; }
+
 .dora-bar {
   display: flex; align-items: center; gap: 10px;
   margin-bottom: 10px; font-size: 0.85rem; color: var(--text2);
@@ -574,6 +608,67 @@ function explainWhyJS(origDec,myBroken,bestBroken,mySh,bestSh,myUkeire,bestUkeir
   return parts.join('<br>');
 }
 
+// ── PARSE HAND INPUT ──
+// 参考 mahjong_efficiency.py 的 parse_hand() 逻辑
+function parseHandInput(text){
+  let tokens = text.trim().split(/\s+/).filter(Boolean);
+  if(!tokens.length) return {error:'没有读到任何牌。'};
+  let counts = new Array(34).fill(0);
+  let ordered = [];
+  let ctx = null; // {kind:'suit'|'honor', key:'m'|'p'|'s'|'a'|'b'}
+
+  function suitIndex(suit, ch){
+    let n = parseInt(ch);
+    if(n<1||n>9) throw new Error('数牌只能是 1-9，读到: '+ch);
+    return {m:0,p:9,s:18}[suit] + n - 1;
+  }
+  function honorIndex(prefix, ch){
+    let n = parseInt(ch);
+    if(prefix==='a'){if(n<1||n>4) throw new Error('a 后只能是 1-4（东南西北），读到: a'+ch); return 26+n;}
+    if(n<1||n>3) throw new Error('b 后只能是 1-3（白发中），读到: b'+ch);
+    return 30+n;
+  }
+
+  for(let tok of tokens){
+    let t = tok.toLowerCase();
+    // 字牌: a/b 开头
+    if(t[0]==='a'||t[0]==='b'){
+      let prefix=t[0], rest=t.slice(1);
+      if(!rest||!/^\d+$/.test(rest)) throw new Error('无法识别 "'+tok+'"，字牌应为 a1-a4 或 b1-b3。');
+      for(let ch of rest){ ordered.push(honorIndex(prefix,ch)); }
+      ctx = {kind:'honor', key:prefix};
+      continue;
+    }
+    // 数牌完整写法: 数字+m/p/s 结尾
+    if(t[t.length-1]==='m'||t[t.length-1]==='p'||t[t.length-1]==='s'){
+      let suit=t[t.length-1], digits=t.slice(0,-1);
+      if(!digits||!/^\d+$/.test(digits)) throw new Error('无法识别 "'+tok+'"，数牌应为 1m-9m 等形式。');
+      for(let ch of digits){ ordered.push(suitIndex(suit,ch)); }
+      ctx = {kind:'suit', key:suit};
+      continue;
+    }
+    // 裸数字: 继承上下文
+    if(/^\d+$/.test(t)){
+      if(!ctx) throw new Error('"'+tok+'" 是裸数字，但前面还没出现过花色。请先写一张带后缀的牌。');
+      for(let ch of t){
+        if(ctx.kind==='suit') ordered.push(suitIndex(ctx.key,ch));
+        else ordered.push(honorIndex(ctx.key,ch));
+      }
+      continue;
+    }
+    throw new Error('无法识别 "'+tok+'"。合法形式: 1m-9m / 1p-9p / 1s-9s / a1-a4 / b1-b3');
+  }
+
+  for(let idx of ordered){
+    counts[idx]++;
+    if(counts[idx]>4) throw new Error('牌 "'+TILE_NAME[idx]+'" 出现超过 4 张，不合法。');
+  }
+  let total = ordered.reduce((a,b)=>a+b,0) || ordered.length; // ordered is array of indices
+  total = ordered.length;
+  if(total!==13 && total!==14) throw new Error('一共读到 '+total+' 张牌，只接受 13 或 14 张。');
+  return {counts, ordered, total};
+}
+
 // ── FORMAT UKEIRE ──
 function formatUkeireSm(ukeireTiles){
   if(!ukeireTiles||ukeireTiles.length===0)return '<span style="color:var(--text2)">无</span>';
@@ -664,7 +759,13 @@ const app=document.getElementById('app');
 
 function renderStart(){
   loadLB();let top=G.lb.slice(0,8);
-  app.innerHTML=`<div class="card start-screen">
+  app.innerHTML=`<div class="card">
+    <div class="tab-bar">
+      <button class="tab-btn active" onclick="switchMode('game')">🎮 效率挑战</button>
+      <button class="tab-btn" onclick="switchMode('analyzer')">📊 手牌分析</button>
+    </div>
+  </div>
+  <div class="card start-screen">
     <h1>🀫 麻将效率挑战</h1>
     <p>考验日麻弃牌判断力 — 每题附带手牌结构分解与对比解析</p>
     <ul class="rules">
@@ -725,6 +826,12 @@ function renderPlaying(){
   G.qStart=Date.now();
 
   app.innerHTML=`<div class="card">
+    <div class="tab-bar">
+      <button class="tab-btn active" onclick="switchMode('game')">🎮 效率挑战</button>
+      <button class="tab-btn" onclick="switchMode('analyzer')">📊 手牌分析</button>
+    </div>
+  </div>
+  <div class="card">
     <div class="header">
       <h1>🀫 麻将效率挑战</h1>
       <div class="stats">
@@ -901,7 +1008,13 @@ function finishGame(){
   }).join('');
 
   loadLB();let top=G.lb.slice(0,8);
-  app.innerHTML=`<div class="card result-screen">
+  app.innerHTML=`<div class="card">
+    <div class="tab-bar">
+      <button class="tab-btn active" onclick="switchMode('game')">🎮 效率挑战</button>
+      <button class="tab-btn" onclick="switchMode('analyzer')">📊 手牌分析</button>
+    </div>
+  </div>
+  <div class="card result-screen">
     <h2>🏆 挑战结束！</h2>
     <div class="final-score">${total}</div>
     <div class="max-score">满分 ${max} 分</div>
@@ -933,6 +1046,137 @@ function startGame(){
   if(!G.cur){alert('生成题目失败，请重试。');return;}
   G.hands.push(G.cur);
   renderPlaying();
+}
+
+// ===================================================================
+//  ANALYZER MODE
+// ===================================================================
+let ANALYZER_MODE = false;
+
+function switchMode(mode){
+  ANALYZER_MODE = (mode === 'analyzer');
+  clearInterval(G._timerInterval);
+  G.submitted = false;
+  if(ANALYZER_MODE){ renderAnalyzer(); }
+  else { renderStart(); }
+}
+
+function renderAnalyzer(resultHTML){
+  app.innerHTML = `<div class="card">
+    <div class="tab-bar">
+      <button class="tab-btn" onclick="switchMode('game')">🎮 效率挑战</button>
+      <button class="tab-btn active" onclick="switchMode('analyzer')">📊 手牌分析</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="analyzer-input-row">
+      <input id="analyzerInput" type="text"
+             placeholder="输入手牌，例如: 1m 2m 3m 4p 5p 6p 7s 8s 9s a1 a1 b2 b2"
+             autofocus>
+      <button class="btn btn-primary" id="analyzeBtn2" onclick="doAnalyze()">🔍 分析</button>
+    </div>
+    <div class="chip-row">
+      <span class="chip-label">快捷示例:</span>
+      <button class="chip-btn" onclick="fillAnalyzer('1m 2m 3m 4p 5p 6p 7s 8s 9s a1 a1 b2 b2')">13张·九莲</button>
+      <button class="chip-btn" onclick="fillAnalyzer('1m 2m 3m 4m 5m 6m 7m 8m 9m 1p 1p 2s 3s')">13张·听牌</button>
+      <button class="chip-btn" onclick="fillAnalyzer('123p 456s 789m a1 a1 b2 b3 5m')">14张·弃牌</button>
+      <button class="chip-btn" onclick="fillAnalyzer('1m 9m 1p 9p 1s 9s a1 a2 a3 a4 b1 b2 b3')">13张·国士</button>
+    </div>
+    <div class="analyzer-hint">
+      <div><b>记法</b>：<code>1m-9m</code>=万　<code>1p-9p</code>=筒　<code>1s-9s</code>=索</div>
+      <div>　　<code>a1</code>=东 <code>a2</code>=南 <code>a3</code>=西 <code>a4</code>=北　<code>b1</code>=白 <code>b2</code>=发 <code>b3</code>=中</div>
+      <div><b>快捷输入</b>：<code>123p</code> = 1p 2p 3p　<code>456s</code> = 4s 5s 6s　<code>a12</code> = 东 南</div>
+      <div>牌之间用空格隔开。输入 <b>13张</b>→进张分析　<b>14张</b>→弃牌建议。按 <b>Enter</b> 即分析。</div>
+    </div>
+  </div>
+
+  <div class="card" id="analyzerResult">
+    ${resultHTML || '<div style="text-align:center;color:var(--text2);padding:20px;">输入手牌后按 Enter 或点击「分析」。</div>'}
+  </div>`;
+
+  let inp = document.getElementById('analyzerInput');
+  if(inp){
+    inp.addEventListener('keydown', (e) => {
+      if(e.key === 'Enter'){ e.preventDefault(); doAnalyze(); }
+    });
+    inp.focus();
+  }
+}
+
+function fillAnalyzer(text){
+  let inp = document.getElementById('analyzerInput');
+  if(inp){ inp.value = text; doAnalyze(); }
+}
+
+function doAnalyze(){
+  let inp = document.getElementById('analyzerInput');
+  if(!inp) return;
+  let text = inp.value.trim();
+  if(!text){ return; }
+
+  let parsed;
+  try { parsed = parseHandInput(text); }
+  catch(e){ renderAnalyzer('<div style="color:var(--danger);padding:10px;">❌ '+e.message+'</div>'); return; }
+
+  let {counts, ordered, total} = parsed;
+  let handHTML = ordered.map(idx => tileSmHTML(idx)).join(' ');
+  let sh = shanten(counts);
+  let shLabel = sh<0?'已和牌 (-1)':sh===0?'听牌 (0向听)':sh+'向听';
+
+  let dec = decomposeHand(counts);
+
+  let html = `<div style="margin-bottom:12px;">
+    <span style="font-size:0.82rem;color:var(--text2);">📋 已确认 ${total} 张：</span>
+    <div style="display:flex;gap:3px;align-items:center;flex-wrap:wrap;margin:6px 0;">${handHTML}</div>
+    <span style="font-size:0.88rem;font-weight:700;">📊 当前向听数：<span style="color:var(--gold);">${shLabel}</span></span>
+  </div>`;
+
+  // 手牌结构分解
+  html += `<div class="analysis-box">
+    <div class="st">🔍 手牌结构分解</div>
+    ${renderDecompHTML(dec, null)}
+  </div>`;
+
+  if(total === 14){
+    // 弃牌建议
+    let doraSet = new Set(); // 不设宝牌
+    let opts = analyzeDiscards(counts, doraSet);
+    html += `<div class="analysis-box" style="margin-top:10px;">
+      <div class="st">🎯 弃牌建议（按效率排序）</div>`;
+    let bestSh = opts[0].shanten;
+    for(let i=0;i<Math.min(opts.length,8);i++){
+      let o=opts[i], name=TILE_NAME[o.tile];
+      let badge='';
+      if(i===0) badge='<span style="background:var(--success);color:#111;padding:1px 8px;border-radius:99px;font-size:0.65rem;font-weight:700;">最佳</span> ';
+      else if(o.shanten===bestSh) badge='<span style="background:var(--warn);color:#111;padding:1px 8px;border-radius:99px;font-size:0.65rem;">次优</span> ';
+      let shLabel2 = o.shanten<0?'已和牌':o.shanten+'向听';
+      html += `<div style="margin:6px 0;padding:6px 10px;background:rgba(255,255,255,0.03);border-radius:6px;${i===0?'border-left:3px solid var(--success);':''}">
+        ${badge}<b>打 ${tileSmHTML(o.tile)} ${name}</b> → ${shLabel2}　进张 <b>${o.ukeire}枚</b>　宝牌保留 ${o.doraKept}张
+        <div class="ukeire-line" style="margin-top:3px;">${formatUkeireSm(o.ukeireTiles)}</div>
+      </div>`;
+    }
+    html += `</div>`;
+  } else {
+    // 进张分析
+    let uk = calcUkeire(counts);
+    html += `<div class="analysis-box" style="margin-top:10px;">
+      <div class="st">🎯 进张分析</div>
+      <div style="margin-bottom:4px;">有效进张：<b style="color:var(--gold);">${uk.total}枚</b>（${uk.tiles.length}种）</div>
+      <div class="ukeire-line">${formatUkeireSm(uk.tiles)}</div>
+    </div>`;
+
+    // 13张时也给出"最该扔什么"的建议（用于做牌方向）
+    let doraSet = new Set();
+    let opts = analyzeDiscards(counts, doraSet);
+    let best=opts[0];
+    html += `<div class="analysis-box" style="margin-top:8px;">
+      <div class="st">💡 做牌方向</div>
+      <div>最该优先处理：<b>${tileSmHTML(best.tile)} ${TILE_NAME[best.tile]}</b> —— 扔它对手牌效率影响最小（保持 ${best.shanten<0?'已和牌':best.shanten+'向听'}，进张 ${best.ukeire} 枚）</div>
+    </div>`;
+  }
+
+  renderAnalyzer(html);
 }
 
 // ===================================================================
