@@ -1,0 +1,9 @@
+# macOS 系统文件（不用保存）
+.DS_Store
+
+# Python 缓存（不用保存）
+__pycache__/
+*.pyc
+
+# Claude 助手的工作记录（不用保存）
+.claude/
